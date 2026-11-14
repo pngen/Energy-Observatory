@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <compare>
 #include <limits>
@@ -68,10 +69,16 @@ constexpr bool allows_negative(unit u) noexcept {
   }
 }
 
+// Absolute zero; no temperature lies below it.
+inline constexpr double kAbsoluteZeroCelsius = -273.15;
+
 // Range check (excludes NaN/inf which are handled at runtime for floating Rep).
 constexpr bool range_ok(unit u, long double v) noexcept {
   if (u == unit::utilization_percent) {
     return v >= 0.0L && v <= 100.0L;
+  }
+  if (u == unit::celsius) {
+    return v >= static_cast<long double>(kAbsoluteZeroCelsius);
   }
   if (allows_negative(u)) {
     return true;
@@ -115,9 +122,9 @@ class Quantity {
   Quantity& operator-=(const Quantity& rhs) { *this = *this - rhs; return *this; }
 
   template <typename S> requires std::is_arithmetic_v<S>
-  Quantity operator*(S s) const { return Quantity(checked_mul(value_, static_cast<Rep>(s))); }
+  Quantity operator*(S s) const { return Quantity(checked_mul(value_, scale_factor(s))); }
   template <typename S> requires std::is_arithmetic_v<S>
-  Quantity operator/(S s) const { return Quantity(checked_div(value_, static_cast<Rep>(s))); }
+  Quantity operator/(S s) const { return Quantity(checked_div(value_, scale_factor(s))); }
 
   friend std::ostream& operator<<(std::ostream& os, const Quantity& q) {
     os << q.value() << " " << unit_name(U);
@@ -125,6 +132,20 @@ class Quantity {
   }
 
  private:
+  // An integer quantity is scaled only by a whole number: a fractional (or unrepresentable)
+  // floating-point factor would otherwise be silently truncated.
+  template <typename S>
+  static Rep scale_factor(S s) {
+    if constexpr (std::is_integral_v<Rep> && std::is_floating_point_v<S>) {
+      if (!(s == s) || s != std::trunc(s) ||
+          s < static_cast<S>(std::numeric_limits<Rep>::min()) ||
+          s >= static_cast<S>(std::numeric_limits<Rep>::max())) {
+        throw InvalidQuantity("integer quantity scaled by a non-integral factor");
+      }
+    }
+    return static_cast<Rep>(s);
+  }
+
   static void validate_value(Rep v) {
     if constexpr (std::is_floating_point_v<Rep>) {
       if (v != v) {  // NaN

@@ -6,7 +6,8 @@ add_executable(eobsv_tests
   test_provenance.cpp
   test_observation.cpp
   test_energy.cpp
-  test_aggregate.cpp)
+  test_aggregate.cpp
+  test_regression.cpp)
 
 target_link_libraries(eobsv_tests PRIVATE EObservatory::eobsv)
 target_include_directories(eobsv_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

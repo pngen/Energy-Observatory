@@ -130,21 +130,17 @@ class TimePoint {
   TimePoint() = default;
 
   explicit TimePoint(SysClock::time_point tp) : tp_(tp) {
+    // Compare at full resolution: truncating to whole seconds would accept up to a second
+    // before the epoch.
+    if (tp_.time_since_epoch() < SysClock::duration::zero()) throw InvalidTime("timestamp before epoch");
     const std::int64_t secs =
         std::chrono::duration_cast<std::chrono::seconds>(tp_.time_since_epoch()).count();
-    if (secs < 0) throw InvalidTime("timestamp before epoch");
     if (secs > kMaxTimestampSeconds) throw InvalidTime("timestamp too far in the future");
   }
 
-  static TimePoint from_epoch_seconds(std::int64_t secs) {
-    return TimePoint(SysClock::time_point(std::chrono::seconds(secs)));
-  }
-  static TimePoint from_epoch_millis(std::int64_t ms) {
-    return TimePoint(SysClock::time_point(std::chrono::milliseconds(ms)));
-  }
-  static TimePoint from_epoch_micros(std::int64_t us) {
-    return TimePoint(SysClock::time_point(std::chrono::microseconds(us)));
-  }
+  static TimePoint from_epoch_seconds(std::int64_t secs) { return from_epoch<std::chrono::seconds>(secs); }
+  static TimePoint from_epoch_millis(std::int64_t ms) { return from_epoch<std::chrono::milliseconds>(ms); }
+  static TimePoint from_epoch_micros(std::int64_t us) { return from_epoch<std::chrono::microseconds>(us); }
 
   SysClock::time_point time_point() const noexcept { return tp_; }
   std::int64_t seconds_since_epoch() const noexcept {
@@ -157,6 +153,17 @@ class TimePoint {
   constexpr bool operator==(const TimePoint&) const noexcept = default;
 
  private:
+  // Range-check the count in its own unit before converting it to the clock's resolution: an
+  // out-of-range count would overflow the conversion (a nanosecond clock ends in 2262).
+  template <typename D>
+  static TimePoint from_epoch(std::int64_t count) {
+    if (count < 0) throw InvalidTime("timestamp before epoch");
+    const auto max_plausible = std::chrono::duration_cast<D>(std::chrono::seconds(kMaxTimestampSeconds)).count();
+    const auto max_clock = std::chrono::duration_cast<D>(SysClock::duration::max()).count();
+    if (count > max_plausible || count > max_clock) throw InvalidTime("timestamp too far in the future");
+    return TimePoint(SysClock::time_point(std::chrono::duration_cast<SysClock::duration>(D(count))));
+  }
+
   SysClock::time_point tp_{};
 };
 
@@ -187,10 +194,12 @@ class Interval {
   constexpr bool operator==(const Interval&) const noexcept = default;
 
   void validate() const {
+    // Full-resolution comparison: a reversal shorter than a second must not pass (its duration
+    // would then not be representable by duration_ms()/duration_us()).
+    if (end_.time_point() < start_.time_point()) throw InvalidTime("interval end precedes start");
     const std::int64_t secs =
         std::chrono::duration_cast<std::chrono::seconds>(end_.time_point() - start_.time_point())
             .count();
-    if (secs < 0) throw InvalidTime("interval end precedes start");
     if (secs > kMaxIntervalSeconds) throw InvalidTime("interval is absurdly long");
   }
 
@@ -272,9 +281,9 @@ class Provenance {
             "observation carries neither a timestamp nor an interval");
       }
       if (at_.has_value() && interval_.has_value()) {
-        const auto a = at_->milliseconds_since_epoch();
-        const auto s = interval_->start().milliseconds_since_epoch();
-        const auto e = interval_->end().milliseconds_since_epoch();
+        const auto a = at_->time_point();
+        const auto s = interval_->start().time_point();
+        const auto e = interval_->end().time_point();
         if (a < s || a > e) {
           throw InvalidProvenance("timestamp lies outside the stated interval");
         }

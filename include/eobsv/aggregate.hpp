@@ -29,7 +29,11 @@ struct ComponentTotals {
     for (const Millijoules& m : {execution, transfer, memory, retry, recovery, residency, idle_background, overhead, waste, useful_work}) {
       acc = acc + m;
     }
-    if (acc.value() != total.value()) {
+    // The buckets and the total sum the same non-negative values in different orders, so they
+    // may differ by floating-point rounding only; anything beyond that does not reconcile.
+    const double diff = acc.value() > total.value() ? acc.value() - total.value() : total.value() - acc.value();
+    const double scale = acc.value() > total.value() ? acc.value() : total.value();
+    if (diff > 1e-9 * (scale > 1.0 ? scale : 1.0)) {
       throw InvalidQuantity("energy partition does not reconcile with total");
     }
   }
@@ -83,7 +87,8 @@ class WorkloadEnergySummary {
   const Provenance& provenance() const noexcept { return provenance_; }
   Millijoules total() const noexcept { return total_; }
   ComponentTotals partition() const { return partition_by_component(records_); }
-  double useful_fraction() const noexcept {
+  // Throws InvalidAttribution when a record lacks a component (the partition is undefined).
+  double useful_fraction() const {
     const auto p = partition_by_component(records_);
     if (total_.value() == 0.0) return 0.0;
     return p.useful_work.value() / total_.value();
@@ -106,6 +111,9 @@ class WorkloadEnergySummary {
       const auto& a = r.attribution();
       if (a.scope != EnergyScope::WorkloadAttributed) {
         throw InvalidAttribution("workload summary contains a non-workload record");
+      }
+      if (a.workload != workload_) {
+        throw InvalidAttribution("workload summary contains another workload's record");
       }
       if (a.request.has_value()) by_request_[*a.request] = by_request_[*a.request] + r.energy();
       if (a.phase.has_value()) by_phase_[*a.phase] = by_phase_[*a.phase] + r.energy();
