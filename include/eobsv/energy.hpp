@@ -108,6 +108,25 @@ inline void check_energy_component(EnergyComponent c) {
 // recovery are first-class, replayable facts and pre-failure work is
 // distinguishable from the retry/recovery work that followed it.
 // ---------------------------------------------------------------------------
+inline void check_energy_scope(EnergyScope s) {
+  switch (s) {
+    case EnergyScope::DeviceLevel:
+    case EnergyScope::WorkloadAttributed:
+      return;
+  }
+  throw InvalidEnum("invalid EnergyScope value");
+}
+
+inline void check_energy_eligibility(EnergyEligibility e) {
+  switch (e) {
+    case EnergyEligibility::ExclusivelyAttributable:
+    case EnergyEligibility::Shared:
+    case EnergyEligibility::Unattributable:
+      return;
+  }
+  throw InvalidEnum("invalid EnergyEligibility value");
+}
+
 struct EnergyAttribution {
   EnergyScope scope = EnergyScope::WorkloadAttributed;
   WorkloadId workload;
@@ -121,6 +140,18 @@ struct EnergyAttribution {
   bool pre_failure = false;  // this energy was consumed before a failure
 
   void validate() const {
+    check_energy_scope(scope);
+    check_energy_eligibility(eligibility);
+    if ((request && !request->has_value()) || (attempt && !attempt->has_value()) ||
+        (execution && !execution->has_value()) || (phase && !phase->has_value())) {
+      throw InvalidAttribution("attribution names a null identity");
+    }
+    if (scope == EnergyScope::DeviceLevel && (request || attempt || execution || phase)) {
+      throw InvalidAttribution("device-level energy cannot be attributed to a request, attempt, execution or phase");
+    }
+    if (scope == EnergyScope::WorkloadAttributed && eligibility == EnergyEligibility::Unattributable) {
+      throw InvalidAttribution("unattributable energy cannot be attributed to a workload");
+    }
     if (scope == EnergyScope::WorkloadAttributed && !workload.has_value()) {
       throw InvalidAttribution("workload-attributed energy requires a workload id");
     }
@@ -188,6 +219,12 @@ class EnergyRecord {
       }
     }
     if (energy_.value() < 0) throw InvalidQuantity("energy record is negative");
+    if ((worker_ && !worker_->has_value()) || (worker_boot_ && !worker_boot_->has_value())) {
+      throw InvalidIdentity("energy record names a null worker or worker boot");
+    }
+    if (device_generation_ && !device_generation_->has_value()) {
+      throw InvalidIdentity("energy record names a null device generation");
+    }
   }
 
   EnergyRecordId id() const noexcept { return id_; }

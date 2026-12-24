@@ -27,7 +27,16 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # --- Library -------------------------------------------------------------------
-add_library(eobsv src/version.cpp)
+if(EOBSV_BUILD_SHARED)
+  add_library(eobsv SHARED src/version.cpp)
+  set_target_properties(eobsv PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  if(WIN32)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)  # programs find the DLL beside them
+    set_target_properties(eobsv PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+  endif()
+else()
+  add_library(eobsv STATIC src/version.cpp)
+endif()
 add_library(EObservatory::eobsv ALIAS eobsv)
 
 target_compile_features(eobsv PUBLIC cxx_std_20)

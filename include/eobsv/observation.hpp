@@ -32,6 +32,9 @@ class Observation {
     if (!generation_.has_value())
       throw InvalidIdentity("observation generation is null");
     provenance_.validate();
+    for (const ObservationId& input : provenance_.inputs()) {
+      if (input == id_) throw InvalidProvenance("observation is derived from itself");
+    }
   }
 
   ObservationId id() const noexcept { return id_; }

@@ -181,13 +181,12 @@ class Interval {
 
   Microseconds duration_us() const noexcept {
     auto d = end_.time_point() - start_.time_point();
-    return Microseconds(static_cast<double>(
-        std::chrono::duration_cast<std::chrono::microseconds>(d).count()));
+    return Microseconds(std::chrono::duration<double, std::micro>(d).count());
   }
   Milliseconds duration_ms() const noexcept {
     auto d = end_.time_point() - start_.time_point();
-    return Milliseconds(static_cast<double>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(d).count()));
+    // At full resolution: a duration cut to whole milliseconds would change every rate taken from it.
+    return Milliseconds(std::chrono::duration<double, std::milli>(d).count());
   }
   bool empty() const noexcept { return start_ == end_; }
 
@@ -292,6 +291,12 @@ class Provenance {
 
     if (kind_ == ObservationKind::Derived && inputs_.empty()) {
       throw InvalidProvenance("DERIVED observation carries no derivation inputs");
+    }
+    if (kind_ == ObservationKind::Measured && !inputs_.empty()) {
+      throw InvalidProvenance("MEASURED observation names derivation inputs; what is computed is DERIVED");
+    }
+    for (const ObservationId& input : inputs_) {
+      if (!input.has_value()) throw InvalidProvenance("derivation input is null");
     }
   }
 

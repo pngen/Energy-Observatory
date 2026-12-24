@@ -102,6 +102,11 @@ class Quantity {
 
   explicit Quantity(Rep v) : value_(v) { validate_value(v); }
 
+  // An integer of another type is accepted only when it can be represented.
+  template <typename T>
+    requires(std::is_integral_v<T> && std::is_integral_v<Rep> && !std::is_same_v<T, Rep>)
+  explicit Quantity(T v) : value_(represent(v)) { validate_value(value_); }
+
   // Prevent silent truncation when constructing an integer quantity from a
   // floating-point argument (e.g. Bytes(3.7) must not silently become 3).
   template <typename F,
@@ -132,18 +137,29 @@ class Quantity {
   }
 
  private:
+  template <typename T>
+  static Rep represent(T v) {
+    const Rep r = static_cast<Rep>(v);
+    if (static_cast<T>(r) != v || (r < Rep{0}) != (v < T{0})) throw Overflow("integer does not fit the quantity");
+    return r;
+  }
+
   // An integer quantity is scaled only by a whole number: a fractional (or unrepresentable)
   // floating-point factor would otherwise be silently truncated.
   template <typename S>
   static Rep scale_factor(S s) {
-    if constexpr (std::is_integral_v<Rep> && std::is_floating_point_v<S>) {
-      if (!(s == s) || s != std::trunc(s) ||
-          s < static_cast<S>(std::numeric_limits<Rep>::min()) ||
-          s >= static_cast<S>(std::numeric_limits<Rep>::max())) {
-        throw InvalidQuantity("integer quantity scaled by a non-integral factor");
+    if constexpr (std::is_integral_v<Rep> && std::is_integral_v<S>) {
+      return represent(s);
+    } else {
+      if constexpr (std::is_integral_v<Rep>) {
+        if (!(s == s) || s != std::trunc(s) ||
+            s < static_cast<S>(std::numeric_limits<Rep>::min()) ||
+            s >= static_cast<S>(std::numeric_limits<Rep>::max())) {
+          throw InvalidQuantity("integer quantity scaled by a non-integral factor");
+        }
       }
+      return static_cast<Rep>(s);
     }
-    return static_cast<Rep>(s);
   }
 
   static void validate_value(Rep v) {
@@ -178,6 +194,9 @@ class Quantity {
   }
   static Rep checked_sub(Rep a, Rep b) {
     if constexpr (std::is_integral_v<Rep>) {
+      if (a < b && !std::numeric_limits<Rep>::is_signed) {
+        throw InvalidQuantity("quantity out of range after subtraction");  // would wrap around
+      }
       if (a < b && std::numeric_limits<Rep>::is_signed) {
         // Range check below rejects negative results for non-negative units.
         const Rep r = static_cast<Rep>(a - b);
@@ -195,7 +214,10 @@ class Quantity {
   }
   static Rep checked_neg(Rep a) {
     if constexpr (std::is_integral_v<Rep>) {
-      const Rep r = static_cast<Rep>(-a);
+      if (a != 0 && !std::numeric_limits<Rep>::is_signed) {
+        throw InvalidQuantity("quantity out of range after negation");  // would wrap around
+      }
+      const Rep r = static_cast<Rep>(Rep{0} - a);
       if (!range_ok(U, static_cast<long double>(r)))
         throw InvalidQuantity("quantity out of range after negation");
       return r;
@@ -205,8 +227,11 @@ class Quantity {
   }
   static Rep checked_mul(Rep a, Rep b) {
     if constexpr (std::is_integral_v<Rep>) {
-      if (b != 0 && a > std::numeric_limits<Rep>::max() / b)
-        throw Overflow("quantity overflow (multiply)");
+      constexpr Rep lo = std::numeric_limits<Rep>::min();
+      constexpr Rep hi = std::numeric_limits<Rep>::max();
+      const bool fits = a == 0 || b == 0 || (a > 0 ? (b > 0 ? a <= hi / b : b >= lo / a)
+                                                   : (b > 0 ? a >= lo / b : a >= hi / b));
+      if (!fits) throw Overflow("quantity overflow (multiply)");
       const Rep r = static_cast<Rep>(a * b);
       if (!range_ok(U, static_cast<long double>(r)))
         throw InvalidQuantity("quantity out of range after multiplication");

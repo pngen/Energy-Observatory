@@ -1,6 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <map>
+#include <ratio>
+#include <set>
 #include <variant>
 #include <vector>
 
@@ -39,7 +42,40 @@ struct ComponentTotals {
   }
 };
 
+// Whether adding up these records says something true. Throws when one of them is invalid as it stands
+// (its optional facets are set after construction), appears twice, or describes another state of the
+// same thing than the others, and when generated input is mixed with physical telemetry.
+inline void require_combinable(const std::vector<EnergyRecord>& records) {
+  std::set<EnergyRecordId> seen;
+  std::map<DeviceId, DeviceGeneration> devices;
+  std::map<SourceId, SourceGeneration> sources;
+  for (const auto& r : records) {
+    r.validate();
+    if (!seen.insert(r.id()).second) throw InvalidIdentity("energy record appears more than once");
+    const auto& first = records.front();
+    if (r.generation() != first.generation() || r.policy() != first.policy()) {
+      throw GenerationMismatch("records under different energy or policy generations cannot be combined");
+    }
+    const Provenance& p = r.provenance();
+    if (p.epoch().has_value() && first.provenance().epoch().has_value() && p.epoch() != first.provenance().epoch()) {
+      throw GenerationMismatch("records of different coordinator epochs cannot be combined");
+    }
+    if (p.device().has_value() && r.device_generation() &&
+        devices.emplace(p.device(), *r.device_generation()).first->second != *r.device_generation()) {
+      throw GenerationMismatch("records of different generations of one device cannot be combined");
+    }
+    if (p.source().source_id.has_value() &&
+        sources.emplace(p.source().source_id, p.source().source_generation).first->second != p.source().source_generation) {
+      throw GenerationMismatch("records of different generations of one source cannot be combined");
+    }
+    if ((p.kind() == ObservationKind::Synthetic) != (first.provenance().kind() == ObservationKind::Synthetic)) {
+      throw InvalidProvenance("SYNTHETIC records cannot be combined with physical ones");
+    }
+  }
+}
+
 inline ComponentTotals partition_by_component(const std::vector<EnergyRecord>& records) {
+  require_combinable(records);
   ComponentTotals totals;
   for (const auto& r : records) {
     if (!r.component().has_value()) {
@@ -65,6 +101,7 @@ inline ComponentTotals partition_by_component(const std::vector<EnergyRecord>& r
 }
 
 inline Millijoules sum_energy(const std::vector<EnergyRecord>& records) {
+  require_combinable(records);
   Millijoules acc{0};
   for (const auto& r : records) acc = acc + r.energy();
   return acc;
@@ -79,6 +116,7 @@ class WorkloadEnergySummary {
       throw InvalidProvenance("aggregate summary must be classified DERIVED");
     }
     provenance_.validate();
+    require_combinable(records_);
     recompute();
   }
 
@@ -141,10 +179,11 @@ class WorkloadEnergySummary {
 
 struct Evidence {
   TimePoint observed_at;
+  // Throws InvalidTime for evidence from after `now`: that is no proof of anything current.
   bool stale_as_of(TimePoint now, Milliseconds max_age) const {
     const auto age = now.time_point() - observed_at.time_point();
-    const auto age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(age).count();
-    return age_ms > max_age.value();
+    if (age < SysClock::duration::zero()) throw InvalidTime("evidence was observed after the time it is judged at");
+    return std::chrono::duration<double, std::milli>(age).count() > max_age.value();
   }
 };
 
